@@ -50,6 +50,7 @@ class ExperimentContext:
     model: TransitionModel
     diagnostics: ModelDiagnostics
     supply_bounds: tuple[float, float]
+    tree_budget: int
 
 
 @dataclass
@@ -63,12 +64,13 @@ class ControllerResult:
     training_seconds: float
     proposed_supply_out_of_range_steps: int
     agent: object | None = None
+    exposure: pd.DataFrame | None = None
 
 
 def make_split(data: pd.DataFrame, split_name: str) -> tuple[pd.DataFrame, pd.DataFrame, set[str]]:
     """Return training/evaluation data for supported whole-scenario splits."""
     if split_name in COMBINATIONS:
-        return balanced_split(data,split_name)
+        return balanced_split(data, split_name)
     if split_name == "All scenarios":
         return data.copy(), data.copy(), set()
     if split_name == "Load generalisation: hold out 100%":
@@ -92,6 +94,7 @@ def prepare_experiment(
     seed: int,
 ) -> ExperimentContext:
     """Fit a transition model exclusively on training scenarios for one split."""
+    tree_budget = trees
     training_data, evaluation_data, held_out = make_split(data, split_name)
     train_transitions = make_transition_table(training_data)
     evaluation_transitions = make_transition_table(evaluation_data)
@@ -99,10 +102,12 @@ def prepare_experiment(
         early, late = temporal_validation(training_data)
         fit_rows, validation_rows = make_transition_table(early), make_transition_table(late)
         scores = {}
-        for size in sorted({max(1,trees//2),trees}):
-            candidate = TransitionModel(random_state=seed,n_estimators=size,variant=variant).fit(fit_rows)
+        for size in sorted({max(1, trees // 2), trees}):
+            candidate = TransitionModel(random_state=seed, n_estimators=size, variant=variant).fit(
+                fit_rows
+            )
             scores[size] = candidate.score(validation_rows)["Outlet Avg Temp"]
-        trees = min(scores,key=scores.get)
+        trees = min(scores, key=scores.get)
     model = TransitionModel(random_state=seed, n_estimators=trees, variant=variant).fit(
         train_transitions
     )
@@ -124,6 +129,7 @@ def prepare_experiment(
         model=model,
         diagnostics=diagnostics,
         supply_bounds=model.observed_supply_bounds(training_data),
+        tree_budget=tree_budget,
     )
 
 
@@ -178,6 +184,7 @@ def run_controller(
         outlet_limit=outlet_limit,
         horizon=horizon,
         training=True,
+        balanced_seed=seed if context.split_name in COMBINATIONS else None,
         safe_starts=safe_starts,
         legacy_termination=legacy_termination,
         termination_excess=termination_excess,
@@ -277,6 +284,7 @@ def run_controller(
         training_seconds=training_seconds,
         proposed_supply_out_of_range_steps=clipped_steps,
         agent=agent,
+        exposure=pd.DataFrame(train_env.exposure.values()),
     )
 
 

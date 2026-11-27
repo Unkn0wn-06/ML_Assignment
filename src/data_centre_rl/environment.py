@@ -37,6 +37,7 @@ class DataCenterCoolingEnv(gym.Env[np.ndarray, int]):
         scenario_data: pd.DataFrame,
         transition_model: TransitionModel,
         *,
+        balanced_seed: int | None = None,
         safe_starts: bool = True,
         outlet_limit: float = 29.0,
         cooling_step: float = 0.5,
@@ -94,6 +95,21 @@ class DataCenterCoolingEnv(gym.Env[np.ndarray, int]):
             self.start_rows[scenario] = full_length if len(full_length) else candidates
         self.infeasible = [name for name, rows in self.start_rows.items() if not len(rows)]
         self.scenarios = [name for name in self.scenarios if name not in self.infeasible]
+        self.sampling_rng = (
+            np.random.default_rng(balanced_seed) if balanced_seed is not None else None
+        )
+        self.rotation = []
+        self.exposure = {
+            name: {
+                "scenario": name,
+                "configuration": rows[0]["configuration"],
+                "load_fraction": rows[0]["load_fraction"],
+                "eligible_starts": len(self.start_rows[name]),
+                "episodes": 0,
+                "steps": 0,
+            }
+            for name, rows in self.records.items()
+        }
         self.action_space = spaces.Discrete(3)
         self.observation_space = spaces.Box(
             low=np.full(len(STATE_COLUMNS), -1_000_000.0, dtype=np.float32),
@@ -125,6 +141,10 @@ class DataCenterCoolingEnv(gym.Env[np.ndarray, int]):
         selected = (options or {}).get("scenario")
         if not self.scenarios or selected in self.infeasible:
             raise ValueError("Infeasible at this limit: no eligible initial state")
+        if selected is None and self.sampling_rng is not None:
+            if not self.rotation:
+                self.rotation = self.sampling_rng.permutation(self.scenarios).tolist()
+            selected = self.rotation.pop()
         if selected is None:
             selected = self.np_random.choice(self.scenarios).item()
         if selected not in self.frames:
@@ -145,6 +165,9 @@ class DataCenterCoolingEnv(gym.Env[np.ndarray, int]):
             raise ValueError(f"Invalid action: {action}")
 
         current = self._rows[self._index]
+        counts = self.exposure[current["scenario"]]
+        counts["steps"] += 1
+        counts["episodes"] += int(self._steps == 0)
         unclipped_supply = (
             self._state["Cooling Supply Average"] + self.action_deltas[action] * self.cooling_step
         )
