@@ -12,7 +12,7 @@ from .baselines import FixedPolicy, RuleBasedPolicy, ThresholdPolicy
 from .data import TARGET_COLUMNS, make_transition_table, scenario_split
 from .environment import DataCenterCoolingEnv
 from .evaluation import EvaluationResult, evaluate_policy
-from .scenario_splits import COMBINATIONS, balanced_split
+from .scenario_splits import COMBINATIONS, balanced_split, temporal_validation
 from .training import model_action, train_dqn, train_ppo, train_tabular
 from .transition_model import VARIANTS, TransitionModel
 
@@ -95,6 +95,14 @@ def prepare_experiment(
     training_data, evaluation_data, held_out = make_split(data, split_name)
     train_transitions = make_transition_table(training_data)
     evaluation_transitions = make_transition_table(evaluation_data)
+    if split_name in COMBINATIONS:
+        early, late = temporal_validation(training_data)
+        fit_rows, validation_rows = make_transition_table(early), make_transition_table(late)
+        scores = {}
+        for size in sorted({max(1,trees//2),trees}):
+            candidate = TransitionModel(random_state=seed,n_estimators=size,variant=variant).fit(fit_rows)
+            scores[size] = candidate.score(validation_rows)["Outlet Avg Temp"]
+        trees = min(scores,key=scores.get)
     model = TransitionModel(random_state=seed, n_estimators=trees, variant=variant).fit(
         train_transitions
     )
