@@ -111,6 +111,21 @@ The rule-based controller enters decrease at the lower threshold or increase at 
 
 Reproduce the [held-out comparison](docs/ui/REPORT.md) with `python scripts/verify_variants.py`. It compares both termination rules and both encoders with matched seeds 42–44.
 
+## Present a saved experiment
+
+From PowerShell in the balanced worktree, launch the dashboard with the local project modules.
+
+```powershell
+$env:PYTHONPATH = (Resolve-Path .\src).Path
+python -m streamlit run app.py
+```
+
+Open **Saved Experiments**, select **four-pilot-65897d71c7b9** and click **Load Experiment** for the four-fold findings. For the interactive room, choose **Recorded AAU cooling replay**. Turn on **Presentation Mode** and select a default experiment. The next launch opens that result automatically. Turn the switch off to return to research.
+
+Results live under `artifacts/saved_experiments/`. Set `COOLING_RL_LIBRARY` before launch to use a different library. On a fresh checkout with the original balanced artifacts, run `python scripts/import_existing_experiments.py` once. A checkout from Git alone contains the application and screenshots.
+
+To transfer a run, choose **Presentation** and **Export experiment**. On the other computer, install this revision with its UI dependencies, open **Saved Experiments** in research mode, select the ZIP and click **Import package**. Choose **Full research** when you also need available trained checkpoints. Presentation uses local files and the bundled 3D viewer. Original AAU files are needed to train again. The [validation report and screenshots](docs/validation/SAVED_EXPERIMENTS_REPORT.md) describe historical coverage.
+
 ## Safety and scientific limits
 
 The AAU CSVs contain observations, not explicit cooling-control actions. The environment is therefore a learned counterfactual approximation. Interpret its policies as experimental recommendations only. Keep cooling setpoint and outlet-temperature constraints enabled, report violations separately from reward, and validate every result on held-out configuration/load scenarios.

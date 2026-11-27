@@ -268,6 +268,16 @@ Keep raw AAU data, trained model binaries, TensorBoard logs, and large figures o
 - Run `pytest` and an environment checker in continuous integration when the codebase is established.
 - Keep a single command for training and another for evaluation, both driven by config files.
 
+## Presenting experimental evidence
+
+- [x] Archive named experiments, scenario allocations, settings, available diagnostics, learning histories and evaluation results.
+- [x] Register both historical four-fold artifacts, the single-fold smoke test and the separate cooling-action validation study.
+- [x] Demonstrate recorded controller trajectories with their actual initial observations and matched comparisons.
+- [x] Verify offline presentation, restart recovery, transfer to a fresh library and model-free navigation.
+- [ ] Obtain approval for comprehensive training. Retain each fold’s original results and keep full-horizon matched comparisons separate from overall safety measures.
+
+Use the four-fold pilot for the scientific findings and the separately labelled replay for explaining controller behaviour. Distinguish a numerical simulator improvement from an observed facility saving. For provenance, storage and verification evidence, see the [saved experiments report](docs/validation/SAVED_EXPERIMENTS_REPORT.md).
+
 ## 10. Current next actions
 
 Review the initial balanced folds, matched safety/power metrics and measured compute estimate. Obtain approval before comprehensive training. Preserve external datasets for a separate validation objective.

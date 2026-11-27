@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+from dataclasses import asdict
 from pathlib import Path
 from time import monotonic
 
@@ -11,7 +12,9 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from data_centre_rl import experiment_store as store
 from data_centre_rl.data import STATE_COLUMNS, load_csv_directory
+from data_centre_rl.environment import RewardWeights
 from data_centre_rl.experiments import (
     CONTROLLERS,
     ControllerResult,
@@ -32,6 +35,7 @@ from ui.charts import (
     replay_chart,
     scenario_heatmap,
 )
+from ui.experiment_library import library_navigation
 from ui.room3d import render_room
 from ui.theme import CONTROLLER_COLOURS, TEMPERATURE_RAMP, apply_control_room_theme, card
 
@@ -188,6 +192,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+library_navigation()
 available, disabled = enabled_controllers()
 with st.sidebar:
     st.header("Experiment")
@@ -264,6 +269,12 @@ with st.sidebar:
     seed_count = st.number_input("Consecutive training seeds", 1, 10, 3)
     run = st.button("Run experiment", type="primary", width="stretch", disabled=not controllers)
 
+    autosave = st.checkbox("Automatically save experiment results", True)
+    experiment_name = st.text_input("Experiment name", "Cooling controller evaluation")
+    save_models = st.checkbox("Keep trained model checkpoints", False, disabled=not autosave)
+    resume_id = st.text_input(
+        "Resume interrupted experiment ID (optional)", help="Use the original data and settings."
+    )
     if st.button("Clear results"):
         for key in ("context", "controller_results", "run_folder", "infeasible", "run_cache"):
             st.session_state.pop(key, None)
@@ -282,11 +293,78 @@ if run and data is not None:
     progress = st.sidebar.progress(0, text="Preparing split and transition model...")
     live = st.sidebar.empty()
     started = monotonic()
+    saved = None
+    if autosave:
+        settings = {
+            "variant": variant,
+            "folds": [split_name],
+            "seeds": list(range(seed, seed + seed_count)),
+            "controllers": controllers,
+            "horizon": horizon,
+            "outlet_limit": outlet_limit,
+            "tabular_episodes": tabular_episodes,
+            "deep_timesteps": deep_timesteps,
+            "evaluation_episodes": repetitions,
+            "trees": trees,
+            "safe_starts": safe,
+            "training_options": training_options,
+            "legacy_state": legacy_state,
+            "legacy_termination": legacy_termination,
+            "release_band": release_band,
+            "min_hold_steps": min_hold_steps,
+            "tie_margin": tie_margin,
+            "zero_initialisation": zero_initialisation,
+            "reward_weights": asdict(RewardWeights()),
+            "dataset_fingerprint": store.fingerprint(data),
+            "dataset_version": "AAU CSV",
+        }
+        if resume_id.strip():
+            try:
+                saved = store.record(resume_id.strip())
+                prior = store.meta(saved)
+                if (
+                    prior["status"] == "complete"
+                    or prior["settings"] != settings
+                    or prior["git"] != store.source_version()
+                ):
+                    raise ValueError(
+                        "Resume requires an unfinished run with matching settings, data and source version."
+                    )
+            except (ValueError, OSError) as error:
+                st.error(str(error))
+                st.stop()
+        else:
+            saved = store.create(
+                experiment_name.strip() or "Cooling controller evaluation", settings
+            )
+        store.table(saved, "source", data)
     try:
         with st.spinner("Running the learned simulator..."):
             context = cached_context(
                 data, split_name=split_name, variant=variant, trees=trees, seed=int(seed)
             )
+            if saved:
+                store.save_context(saved, context)
+                if save_models:
+                    store.save_model(saved, "transition", context.model)
+                store.table(
+                    saved,
+                    "allocation",
+                    pd.concat(
+                        [
+                            pd.DataFrame(
+                                {
+                                    "scenario": sorted(frame.scenario.unique()),
+                                    "partition": partition,
+                                }
+                            )
+                            for frame, partition in [
+                                (context.training_data, "Train"),
+                                (context.evaluation_data, "Test"),
+                            ]
+                        ]
+                    ),
+                )
             results: dict[str, ControllerResult] = {}
             cache = st.session_state.setdefault("run_cache", {})
             for index, controller in enumerate(controllers):
@@ -331,6 +409,12 @@ if run and data is not None:
                         zero_initialisation,
                         safe,
                     )
+                    if saved and resume_id.strip():
+                        restored = store.finished_controller(
+                            saved, split_name, training_seed, controller
+                        )
+                        if restored is not None:
+                            cache[key] = (context, restored)
                     if key not in cache:
                         cache[key] = (
                             context,
@@ -355,6 +439,10 @@ if run and data is not None:
                             ),
                         )
                     runs.append(cache[key][1])
+                    if saved:
+                        store.save_controller(saved, runs[-1], split_name, training_seed)
+                        if save_models and runs[-1].agent is not None:
+                            store.save_model(saved, f"{controller}_{training_seed}", runs[-1].agent)
                 results[controller] = ControllerResult(
                     controller,
                     pd.concat([r.scenario_metrics for r in runs]),
@@ -366,6 +454,10 @@ if run and data is not None:
                         [r.exposure.assign(seed=int(seed) + i) for i, r in enumerate(runs)]
                     ),
                 )
+            if saved:
+                store.update(
+                    saved, status="complete", completed=store.now(), duration=monotonic() - started
+                )
             st.session_state.update(
                 context=context,
                 controller_results=results,
@@ -376,7 +468,9 @@ if run and data is not None:
                     - set(results[controllers[0]].trajectories.get("scenario", []))
                 ),
             )
-    except (ImportError, RuntimeError, ValueError) as error:
+    except (ImportError, RuntimeError, ValueError, OSError) as error:
+        if saved:
+            store.update(saved, status="failed", error=str(error))
         st.error(str(error))
     finally:
         progress.empty()
@@ -597,7 +691,9 @@ with overview_tab:
 
 with compare_tab:
     if balanced and data is not None:
-        allocation_panel(data, split_name, scope, variant, data_directory)
+        allocation_panel(
+            data, split_name, scope, variant, data_directory, autosave, experiment_name
+        )
     if context and context.split_name in COMBINATIONS and results:
         with st.expander("Training exposure by scenario"):
             exposure = pd.concat(

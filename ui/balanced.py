@@ -8,7 +8,7 @@ import streamlit as st
 from data_centre_rl.scenario_splits import CONFIGURATIONS, SCENARIOS, allocation
 
 
-def allocation_panel(data, fold, scope, variant, data_directory):
+def allocation_panel(data, fold, scope, variant, data_directory, autosave=True, experiment_name=""):
     if set(data.scenario) != SCENARIOS:
         st.info("Use all sixteen AAU scenarios for mixed balanced validation.")
         return
@@ -58,6 +58,12 @@ def allocation_panel(data, fold, scope, variant, data_directory):
                                 variant_arg,
                                 "--data-dir",
                                 data_directory,
+                                *(
+                                    ["--experiment-name", experiment_name]
+                                    if experiment_name
+                                    else []
+                                ),
+                                *([] if autosave else ["--no-save"]),
                             ]
                         )
             else:

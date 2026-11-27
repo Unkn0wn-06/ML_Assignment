@@ -4,12 +4,14 @@ import argparse
 import hashlib
 import json
 import tempfile
+import uuid
 from pathlib import Path
 from time import perf_counter
 
 import numpy as np
 import pandas as pd
 
+from data_centre_rl import experiment_store as store
 from data_centre_rl.data import load_csv_directory
 from data_centre_rl.experiments import CONTROLLERS, prepare_experiment, run_controller
 from data_centre_rl.scenario_splits import COMBINATIONS, FOUR_FOLDS, allocation
@@ -39,7 +41,7 @@ METRICS = [
 
 
 def records(frame):
-    return json.loads(frame.to_json(orient="records", double_precision=12))
+    return frame.astype(object).where(frame.notna(), None).to_dict(orient="records")
 
 
 def collect(run, ctx, interval):
@@ -203,6 +205,9 @@ def main(argv=None):
         action="store_true",
         help="Explicit opt-in for an approved all-combination run",
     )
+    parser.add_argument("--experiment-name")
+    parser.add_argument("--save-checkpoints", action="store_true")
+    parser.add_argument("--no-save", action="store_true")
     args = parser.parse_args(argv)
     if args.mode == "all" and not args.launch_comprehensive:
         parser.error("Comprehensive runs require explicit approval and --launch-comprehensive.")
@@ -224,61 +229,81 @@ def main(argv=None):
         "controllers": args.controllers,
         "budget": args.budget,
         "data_and_code": digest.hexdigest(),
+        "dataset_fingerprint": store.fingerprint(data),
     }
     tag = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:12]
     out = args.output / f"{args.mode}-{args.budget}-{tag}"
     out.mkdir(parents=True, exist_ok=True)
     write_checkpoint(out / "manifest.json", spec)
     allocation(data).to_csv(out / "allocation.csv", index=False)
-    if any(name in args.controllers for name in ["DQN", "PPO"]):
-        import torch
+    saved = None
+    if not args.no_save:
+        identifier = uuid.uuid5(uuid.NAMESPACE_URL, json.dumps(spec, sort_keys=True)).hex
+        saved = store.record(identifier)
+        if not saved.exists():
+            store.create(args.experiment_name or out.name, spec, identifier=identifier)
+            store.table(saved, "source", data)
+        store.atomic(saved / "allocation.csv", (out / "allocation.csv").read_bytes())
+    with store.track_failures(saved):
+        if any(name in args.controllers for name in ["DQN", "PPO"]):
+            import torch
 
-        torch.set_num_threads(1)
-    results = []
-    print(out, flush=True)
-    for fold in folds:
-        ctx = None
-        for seed in seeds:
-            for name in args.controllers:
-                key = {"experiment": fold, "variant": variant, "seed": seed, "controller": name}
-                path = out / f"{fold}-{seed}-{name}.json"
-                if path.exists():
-                    results.append(json.loads(path.read_text()))
-                    continue
-                if ctx is None:
-                    fit_start = perf_counter()
-                    ctx = prepare_experiment(
-                        data,
-                        split_name=fold,
-                        variant=variant,
-                        trees=cfg["trees"],
-                        seed=cfg["model_seed"],
+            torch.set_num_threads(1)
+        results = []
+        print(out, flush=True)
+        for fold in folds:
+            ctx = None
+            for seed in seeds:
+                for name in args.controllers:
+                    key = {"experiment": fold, "variant": variant, "seed": seed, "controller": name}
+                    path = out / f"{fold}-{seed}-{name}.json"
+                    if path.exists():
+                        results.append(json.loads(path.read_text()))
+                        continue
+                    if ctx is None:
+                        fit_start = perf_counter()
+                        ctx = prepare_experiment(
+                            data,
+                            split_name=fold,
+                            variant=variant,
+                            trees=cfg["trees"],
+                            seed=cfg["model_seed"],
+                        )
+                        fit_seconds = perf_counter() - fit_start
+                        if saved:
+                            store.save_context(saved, ctx, "__" + fold.lower().replace("-", "_"))
+                            if args.save_checkpoints:
+                                store.save_model(saved, "transition_" + fold, ctx.model)
+                    started = perf_counter()
+                    run = run_controller(
+                        ctx,
+                        controller=name,
+                        outlet_limit=cfg["outlet_limit"],
+                        horizon=cfg["horizon"],
+                        episodes_per_scenario=cfg["evaluation_episodes"],
+                        seed=seed,
+                        **cfg["budgets"][args.budget],
                     )
-                    fit_seconds = perf_counter() - fit_start
-                started = perf_counter()
-                run = run_controller(
-                    ctx,
-                    controller=name,
-                    outlet_limit=cfg["outlet_limit"],
-                    horizon=cfg["horizon"],
-                    episodes_per_scenario=cfg["evaluation_episodes"],
-                    seed=seed,
-                    **cfg["budgets"][args.budget],
-                )
-                result = collect(run, ctx, interval)
-                result.update(
-                    identity=key,
-                    run_seconds=perf_counter() - started,
-                    fit_seconds=fit_seconds,
-                    selected_trees=ctx.model.n_estimators,
-                )
-                write_checkpoint(path, result)
-                results.append(result)
-                print(
-                    f"{len(results)}/{len(folds) * len(seeds) * len(args.controllers)} {fold} {seed} {name}",
-                    flush=True,
-                )
-    export(results, out)
+                    result = collect(run, ctx, interval)
+                    result.update(
+                        identity=key,
+                        run_seconds=perf_counter() - started,
+                        fit_seconds=fit_seconds,
+                        selected_trees=ctx.model.n_estimators,
+                    )
+                    if saved:
+                        store.save_controller(saved, run, fold, seed)
+                        if args.save_checkpoints and run.agent is not None:
+                            store.save_model(saved, f"{fold}_{seed}_{name}", run.agent)
+                    write_checkpoint(path, result)
+                    results.append(result)
+                    print(
+                        f"{len(results)}/{len(folds) * len(seeds) * len(args.controllers)} {fold} {seed} {name}",
+                        flush=True,
+                    )
+        export(results, out)
+        if saved:
+            store.import_balanced(out, args.experiment_name)
     return out
 
 

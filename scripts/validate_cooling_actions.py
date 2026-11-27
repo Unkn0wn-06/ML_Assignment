@@ -8,6 +8,7 @@ import pandas as pd
 from sklearn.metrics import r2_score
 
 from data_centre_rl.data import load_csv_directory
+from data_centre_rl.experiment_store import fingerprint, import_validation
 from data_centre_rl.experiments import prepare_experiment
 from data_centre_rl.scenario_splits import FOUR_FOLDS, allocation
 from data_centre_rl.transition_model import VARIANTS
@@ -62,6 +63,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", default="data/raw/AAU")
     parser.add_argument("--trees", type=int, default=30)
+    parser.add_argument("--experiment-name")
+    parser.add_argument("--no-save", action="store_true")
     args = parser.parse_args()
     data = load_csv_directory(args.data_dir)
     out = Path("artifacts/balanced_experiments/validation")
@@ -129,6 +132,12 @@ def main():
         ("supply_lags", lag),
     ]:
         frame.to_csv(out / (name + ".csv"), index=False)
+    if not args.no_save:
+        import_validation(
+            out,
+            {"dataset_fingerprint": fingerprint(data), "trees": args.trees},
+            args.experiment_name,
+        )
     report = [
         "# Cooling action validation",
         "Four disjoint balanced test folds. Tree count selected using outlet mean absolute error on the last fifth of each training scenario, then refitted on all training rows. No test outcomes enter selection.",

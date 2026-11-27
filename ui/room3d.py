@@ -25,6 +25,7 @@ def render_room(replay, comparison, results, selected, raw, outcome, limit):
         "proposed_supply": initial["Cooling Supply Average"],
         "decision_reason": "Initial state before the first action.",
     }
+    replay = replay.assign(step=replay.step.astype(int))
     frames = [start, *records(replay)]
     baseline = results.get("Rule-based")
     reference = {}
