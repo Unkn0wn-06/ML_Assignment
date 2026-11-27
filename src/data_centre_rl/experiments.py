@@ -12,6 +12,7 @@ from .baselines import FixedPolicy, RuleBasedPolicy, ThresholdPolicy
 from .data import TARGET_COLUMNS, make_transition_table, scenario_split
 from .environment import DataCenterCoolingEnv
 from .evaluation import EvaluationResult, evaluate_policy
+from .scenario_splits import COMBINATIONS, balanced_split
 from .training import model_action, train_dqn, train_ppo, train_tabular
 from .transition_model import VARIANTS, TransitionModel
 
@@ -66,6 +67,8 @@ class ControllerResult:
 
 def make_split(data: pd.DataFrame, split_name: str) -> tuple[pd.DataFrame, pd.DataFrame, set[str]]:
     """Return training/evaluation data for supported whole-scenario splits."""
+    if split_name in COMBINATIONS:
+        return balanced_split(data,split_name)
     if split_name == "All scenarios":
         return data.copy(), data.copy(), set()
     if split_name == "Load generalisation: hold out 100%":
