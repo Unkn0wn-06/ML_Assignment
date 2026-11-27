@@ -1,0 +1,13 @@
+{
+  "seeds": [42, 43, 44, 45, 46],
+  "trees": 30,
+  "model_seed": 42,
+  "horizon": 50,
+  "outlet_limit": 29,
+  "evaluation_episodes": 3,
+  "budgets": {
+    "smoke": {"tabular_episodes": 12, "deep_timesteps": 768},
+    "pilot": {"tabular_episodes": 36, "deep_timesteps": 1792},
+    "full": {"tabular_episodes": 300, "deep_timesteps": 15104}
+  }
+}
