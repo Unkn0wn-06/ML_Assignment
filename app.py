@@ -21,7 +21,9 @@ from data_centre_rl.experiments import (
     prepare_experiment,
     run_controller,
 )
+from data_centre_rl.scenario_splits import COMBINATIONS, FOUR_FOLDS, SCENARIOS
 from data_centre_rl.transition_model import VARIANTS
+from ui.balanced import allocation_panel
 from ui.charts import (
     action_distribution_chart,
     dark_layout,
@@ -197,9 +199,11 @@ with st.sidebar:
     if disabled:
         st.info('DQN and PPO require `python -m pip install -e ".[deep-rl]"`.')
     st.caption("SPLIT · use a hold-out for report numbers")
+    complete_grid = SCENARIOS.issubset({p.stem for p in Path(data_directory).glob("*.csv")})
     split_name = st.selectbox(
         "Evaluation split",
         [
+            *(["Mixed Balanced Scenarios"] if complete_grid else []),
             "All scenarios",
             "Load generalisation: hold out 100%",
             *[
@@ -208,6 +212,20 @@ with st.sidebar:
             ],
         ],
     )
+    balanced = split_name == "Mixed Balanced Scenarios"
+    if balanced:
+        scope = st.selectbox(
+            "Balanced validation mode",
+            [
+                "Selected combination",
+                "Balanced four-fold validation",
+                "Comprehensive balanced validation",
+            ],
+        )
+        split_name = st.selectbox(
+            "Combination for allocation and replay",
+            FOUR_FOLDS if scope == "Balanced four-fold validation" else list(COMBINATIONS),
+        )
     st.caption("SIMULATION")
     variant = st.selectbox(
         "Simulator variant",
@@ -344,6 +362,9 @@ if run and data is not None:
                     pd.concat([r.learning_curve for r in runs]),
                     sum(r.training_seconds for r in runs),
                     sum(r.proposed_supply_out_of_range_steps for r in runs),
+                    exposure=pd.concat(
+                        [r.exposure.assign(seed=int(seed) + i) for i, r in enumerate(runs)]
+                    ),
                 )
             st.session_state.update(
                 context=context,
@@ -575,6 +596,24 @@ with overview_tab:
                 st.plotly_chart(replay_chart(replay, st.session_state["outlet_limit"], comparison))
 
 with compare_tab:
+    if balanced and data is not None:
+        allocation_panel(data, split_name, scope, variant, data_directory)
+    if context and context.split_name in COMBINATIONS and results:
+        with st.expander("Training exposure by scenario"):
+            exposure = pd.concat(
+                [
+                    r.exposure.assign(controller=name)
+                    for name, r in results.items()
+                    if r.exposure is not None
+                ]
+            )
+            st.dataframe(exposure, hide_index=True)
+            blocked = exposure.loc[exposure.eligible_starts == 0, "scenario"].unique()
+            if len(blocked):
+                st.warning("No eligible training starts: " + ", ".join(blocked))
+            st.download_button(
+                "Export training exposure", exposure.to_csv(index=False), "training_exposure.csv"
+            )
     if not summary.empty and (summary.legacy_termination.any() or summary.legacy_state.any()):
         st.warning("Legacy setting: not comparable with the default results")
     if summary.empty:
@@ -732,7 +771,7 @@ with diagnostics_tab:
                     data,
                     split_name=split,
                     variant=choice,
-                    trees=context.model.n_estimators,
+                    trees=context.tree_budget,
                     seed=context.model.random_state,
                 )
                 effects = action_sensitivity(candidate)

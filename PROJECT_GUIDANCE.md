@@ -172,7 +172,17 @@ Use stable, maintained implementations such as Stable-Baselines3 where permitted
 
 Do not randomly split individual rows across train and test: adjacent rows from the same time series are highly related. Keep sequences intact and fit scalers, transition models, discretisers, and any feature selection on the training portion only.
 
-### Recommended evaluation matrix
+### Primary mixed balanced protocol
+
+Use the 24 deterministic permutations of test loads across Baseline, Plate, Wall and PlateWall. The four cyclic permutations are the initial validation. Every split represents every configuration and load three times in training and once in testing. Individual rows stay in chronological order within a file.
+
+Select transition-model capacity using outlet temperature mean absolute error on the latest 20% of each training scenario. Fit candidates on the earlier 80%, without a transition crossing that boundary. Refit the selected capacity on all 12 training files. Use the pre-existing agent hyperparameters, reward weights and limit throughout. No agent hyperparameter search was performed. Future tuning must use chronological training-only validation before freezing the policy for the four outer test files. The state encoder, supply bounds, initial Q values and terminal cost are derived from training rows only.
+
+Draw training scenarios in seeded shuffled cycles. Count episodes with an executed step and count every actual training interaction. Report infeasible starts and unequal step exposure. During tests use matched starts, forecast workloads and fixed horizons, greedy tabular actions and deterministic neural-network actions. Summarise within each scenario before comparing policies across scenarios. The same scenarios occur repeatedly, so ordinary independent-sample significance tests across permutations are inappropriate.
+
+The levels forest was the pre-specified reference for the pilot. Treat previous AAU design work as prior exposure. Explicitly distinguish held-out historical forecasts from unverified counterfactual actions. [Balanced report and current checklist](docs/validation/BALANCED_SCENARIO_REPORT.md) · [Action validation](docs/validation/COOLING_ACTION_REPORT.md).
+
+### Supplementary evaluation matrix
 
 Run multiple experiments, each with at least 5 random seeds where compute permits:
 
@@ -258,11 +268,6 @@ Keep raw AAU data, trained model binaries, TensorBoard logs, and large figures o
 - Run `pytest` and an environment checker in continuous integration when the codebase is established.
 - Keep a single command for training and another for evaluation, both driven by config files.
 
-## 10. Recommended next actions
+## 10. Current next actions
 
-1. Add a short `README.md` that links here and records the course/assessment context.
-2. Extract the AAU archive locally into an ignored `data/raw/AAU/` directory; do not alter the supplied project-reference copy.
-3. Build the audit notebook/script and verify whether the source documentation identifies actual cooling-control inputs.
-4. Agree the outlet-temperature limit and allowable cooling-supply range with the assignment specification or lecturer before fixing the reward.
-5. Implement the deterministic fixed and rule-based controllers, then validate the data-driven environment before introducing DQN or PPO.
-
+Review the initial balanced folds, matched safety/power metrics and measured compute estimate. Obtain approval before comprehensive training. Preserve external datasets for a separate validation objective.

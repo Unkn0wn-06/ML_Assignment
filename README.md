@@ -4,6 +4,25 @@ This project evaluates safe, energy-aware cooling policies in a data-driven simu
 
 The design decisions, assumptions, limitations, experiment matrix, and report checklist are in [PROJECT_GUIDANCE.md](PROJECT_GUIDANCE.md).
 
+## Primary experiment: Mixed Balanced Scenarios
+
+The primary evaluation predicts how a controller behaves on unseen **configuration and load combinations**. Each combination holds out one complete file in every configuration and every load. Train on 12 scenarios and test on four. The high-load-only and configuration-only splits remain supplementary stress tests. [Allocations, pilot results and checklist](docs/validation/BALANCED_SCENARIO_REPORT.md) · [Cooling action validation](docs/validation/COOLING_ACTION_REPORT.md).
+
+From this worktree in PowerShell, after installing the dependencies below and preparing the AAU files:
+
+```powershell
+$env:PYTHONPATH = (Resolve-Path src).Path
+$env:OMP_NUM_THREADS = "1"
+python -m pytest -q
+python scripts/validate_cooling_actions.py
+python scripts/run_balanced_experiments.py --mode single --budget smoke
+python scripts/run_balanced_experiments.py --mode four --budget pilot --seeds 42 43
+```
+
+The runner prints the output directory under `artifacts/balanced_experiments`. Pass that directory to `python scripts/report_balanced_results.py <run-directory>` to reproduce the pilot report. Each completed controller/split/seed is an atomic checkpoint. Repeating the same command reuses completed runs and regenerates the CSV summaries. An interrupted individual training run restarts from its seed. Separate run IDs isolate different data, source code and settings. Per-episode energy uses the verified two-minute interval. The grouped files contain mean, standard deviation, median, minimum and maximum. The numerically desirable extreme depends on the metric.
+
+In the dashboard select **Mixed Balanced Scenarios**, then open **Compare → Balanced allocation and validation results**. The allocation selector previews the chosen combination and controls the interactive viewer. Four-fold mode also provides a separate pilot launch button. Comprehensive mode previews the plan and saved results. A full job requires approval and a separate command. Once approved, the reference-model command is `python scripts/run_balanced_experiments.py --mode all --budget full --variant levels --launch-comprehensive`. Its default seeds are 42–46. Use `--variant deltas` or `--variant monotone` for independently approved additional simulators.
+
 ## Quick start
 
 Create an environment and install the project with its development tools:
