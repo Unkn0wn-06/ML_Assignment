@@ -44,7 +44,8 @@ def allocation_panel(data, fold, scope, variant, data_directory, autosave=True, 
                 "Run experiment uses the displayed combination for the interactive viewer. Batch validation uses the budgets and seeds in configs/balanced_experiments.json."
             )
             if mode == "four":
-                if st.button("Run or resume four-fold pilot"):
+                confirmed = st.checkbox("Confirm four-fold pilot execution")
+                if st.button("Run or resume four-fold pilot", disabled=not confirmed):
                     from scripts.run_balanced_experiments import main
 
                     with st.spinner("Running matched controllers across four folds"):

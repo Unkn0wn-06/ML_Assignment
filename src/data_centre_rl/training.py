@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from .tabular import Discretizer, SafetyStateEncoder, TabularAgent
+from .training_history import TrainingMonitor, add_moving_averages
 
 
 def fit_discretizer(data, bins: int = 5) -> Discretizer:
@@ -23,6 +24,38 @@ def fit_discretizer(data, bins: int = 5) -> Discretizer:
 
 
 ProgressCallback = Callable[[int, int, float], None]
+
+
+def epsilon_schedule(
+    episodes: int,
+    *,
+    epsilon_start: float = 1.0,
+    epsilon_end: float = 0.05,
+    decay_fraction: float = 0.6,
+    decay_mode: str = "proportional",
+    fixed_decay_episodes: int = 180,
+):
+    """Return one training epsilon per episode. Short fixed runs use the schedule prefix."""
+    for name, value in (("episodes", episodes), ("fixed_decay_episodes", fixed_decay_episodes)):
+        if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 1:
+            raise ValueError(f"{name} must be a positive integer")
+    if not 0 <= epsilon_end <= epsilon_start <= 1 or not 0 < decay_fraction <= 1:
+        raise ValueError(
+            "Require 0 <= epsilon_end <= epsilon_start <= 1 and 0 < decay_fraction <= 1"
+        )
+    if decay_mode not in {"fixed", "proportional"}:
+        raise ValueError("decay_mode must be proportional or fixed")
+    decay = (
+        round(episodes * decay_fraction) if decay_mode == "proportional" else fixed_decay_episodes
+    )
+    # The historical trainer starts at epsilon_start even for a one-episode budget.
+    endpoint = max(1, decay - 1)
+    return tuple(
+        epsilon_start + (epsilon_end - epsilon_start) * (episode / endpoint)
+        if episode < endpoint
+        else epsilon_end
+        for episode in range(episodes)
+    )
 
 
 def train_tabular(
@@ -44,6 +77,9 @@ def train_tabular(
     tie_margin: float = 0.05,
     zero_initialisation: bool = False,
     learning_callback: ProgressCallback | None = None,
+    decay_mode: str = "proportional",
+    fixed_decay_episodes: int = 180,
+    monitoring: dict | None = None,
 ) -> TabularAgent:
     """Train Q-Learning or SARSA with linearly decayed epsilon exploration."""
     if algorithm not in {"q_learning", "sarsa"}:
@@ -71,10 +107,22 @@ def train_tabular(
         initial_value=initial,
     )
     learning_records: list[dict[str, float | int]] = []
-    for episode in range(episodes):
+    schedule = epsilon_schedule(
+        episodes,
+        epsilon_start=epsilon_start,
+        epsilon_end=epsilon_end,
+        decay_fraction=decay_fraction,
+        decay_mode=decay_mode,
+        fixed_decay_episodes=fixed_decay_episodes,
+    )
+    monitor = (
+        TrainingMonitor(training_data, agent, **monitoring) if monitoring is not None else None
+    )
+    for episode, epsilon in enumerate(schedule):
+        if monitor:
+            monitor.begin_episode()
         agent.reset()
-        fraction = min(1.0, episode / max(1, round(episodes * decay_fraction) - 1))
-        agent.epsilon = epsilon_start + (epsilon_end - epsilon_start) * fraction
+        agent.epsilon = epsilon
         observation, _ = env.reset(seed=seed + episode)
         state = agent.encode(observation)
         action = agent.select_action(observation)
@@ -82,7 +130,7 @@ def train_tabular(
         episode_reward = 0.0
         steps = 0
         while not (terminated or truncated):
-            next_observation, reward, terminated, truncated, _ = env.step(action)
+            next_observation, reward, terminated, truncated, info = env.step(action)
             steps += 1
             episode_reward += reward
             done = terminated or truncated
@@ -93,9 +141,20 @@ def train_tabular(
             else:
                 next_action = agent.select_action(next_observation)
                 agent.update_sarsa(state, action, reward, next_state, next_action, done)
+            if monitor:
+                monitor.transition(
+                    action, reward, info, agent.visits[state][action], agent.min_visits
+                )
             state, action = next_state, next_action
         episode_reward /= steps
-        learning_records.append({"step": episode + 1, "reward": episode_reward})
+        record = {"step": episode + 1, "reward": episode_reward}
+        if monitor:
+            record.update(
+                monitor.finish_episode(
+                    agent, episode + 1, episodes, env.episode_horizon, terminated, algorithm, seed
+                )
+            )
+        learning_records.append(record)
         if progress_callback:
             progress_callback(episode + 1, episodes, episode_reward)
         if learning_callback:
@@ -103,6 +162,9 @@ def train_tabular(
     agent.epsilon = 0.0
     agent.reset()
     agent.learning_curve = pd.DataFrame(learning_records)
+    if monitor:
+        agent.learning_curve = add_moving_averages(agent.learning_curve, monitor.windows)
+        agent.probe_history = pd.DataFrame(monitor.probes)
     return agent
 
 

@@ -39,6 +39,38 @@ def test_termination_cost_and_legacy(sample_data):
     assert len(legacy) == 1 and info["termination_penalty"] == 0
 
 
+def test_discounted_serious_exit_cost(sample_data):
+    """Compare identical safe prefixes with a serious exit at different times."""
+    import pytest
+
+    gamma, horizon = 0.9, 5
+    data = sample_data.assign(P_DC=4, PUE=2)
+
+    def discounted(exit_step):
+        model = ConstantModel(28)
+        env = DataCenterCoolingEnv(data, model, episode_horizon=horizon, supply_bounds=(16, 23))
+        env.reset(seed=42)
+        value = 0
+        for step in range(horizon):
+            model.outlet = 31 if step == exit_step else 28
+            _, reward, done, truncated, info = env.step(1)
+            value += gamma**step * reward
+            if done:
+                assert info["termination_penalty"] == 5 * (horizon - step - 1)
+                break
+            if truncated:
+                break
+        return value
+
+    safe = discounted(None)
+    assert safe == pytest.approx(-3 * sum(gamma**i for i in range(horizon)))
+    for step in (0, 2, 3):
+        prefix = -3 * sum(gamma**i for i in range(step))
+        expected = prefix - gamma**step * (3 + 10 * 2**2 + 5 * (horizon - step - 1))
+        assert discounted(step) == pytest.approx(expected)
+        assert expected < safe
+
+
 def test_best_early_return_is_below_worst_safe_return(sample_data):
     from itertools import product
 

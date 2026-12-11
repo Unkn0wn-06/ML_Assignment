@@ -6,13 +6,24 @@ import numpy as np
 
 
 class FixedPolicy:
-    """Always maintain the current cooling setting."""
+    """Approach a documented global 20 °C target on the half-degree action grid."""
+
+    def __init__(self, target: float = 20.0) -> None:
+        self.target = target
 
     def predict(self, observation: np.ndarray) -> int:
-        return 1
+        target = getattr(self, "target", None)
+        if target is None:  # Older saved fixed policies held the starting supply.
+            return 1
+        difference = float(observation[2]) - target
+        if abs(difference) <= 0.250001:
+            return 1
+        return 2 if difference > 0 else 0
 
     def explain(self, observation):
-        return "Fixed setpoint → maintain"
+        if not hasattr(self, "target"):
+            return "Historical fixed policy: maintain starting supply"
+        return f"Fixed target {self.target:g} °C; current supply {observation[2]:.2f} °C"
 
 
 class ThresholdPolicy:

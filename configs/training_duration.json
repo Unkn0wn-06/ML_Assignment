@@ -1,0 +1,48 @@
+{
+  "episode_budgets": [
+    300,
+    500,
+    1000,
+    2000,
+    5000
+  ],
+  "optional_episode_budgets": [
+    10000
+  ],
+  "agent_seeds": [
+    42,
+    43,
+    44
+  ],
+  "surrogate_seed": 42,
+  "estimators": 50,
+  "folds": [
+    "Duration-V2-1",
+    "Duration-V2-2",
+    "Duration-V2-3",
+    "Duration-V2-4"
+  ],
+  "monitoring": {"probe_interval": 50, "moving_windows": [50, 100], "step_minutes": 2},
+  "primary_schedule": "proportional",
+  "control_schedule": "fixed",
+  "training_options": {
+    "alpha": 0.1,
+    "gamma": 0.9,
+    "epsilon_start": 1,
+    "epsilon_end": 0.05,
+    "decay_fraction": 0.6,
+    "fixed_decay_episodes": 180,
+    "min_visits": 10
+  },
+  "controller_options": {
+    "horizon": 50,
+    "outlet_limit": 29,
+    "episodes_per_scenario": 3,
+    "legacy_state": false,
+    "legacy_termination": false,
+    "termination_excess": 1.5,
+    "tie_margin": 0.05,
+    "safe_starts": true,
+    "zero_initialisation": false
+  }
+}

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from time import perf_counter
 
 import pandas as pd
@@ -12,7 +12,13 @@ from .baselines import FixedPolicy, RuleBasedPolicy, ThresholdPolicy
 from .data import TARGET_COLUMNS, make_transition_table, scenario_split
 from .environment import DataCenterCoolingEnv
 from .evaluation import EvaluationResult, evaluate_policy
-from .scenario_splits import COMBINATIONS, balanced_split, temporal_validation
+from .scenario_splits import (
+    COMBINATIONS,
+    DURATION_FOLDS,
+    balanced_split,
+    duration_split,
+    temporal_validation,
+)
 from .training import model_action, train_dqn, train_ppo, train_tabular
 from .transition_model import VARIANTS, TransitionModel
 
@@ -65,10 +71,13 @@ class ControllerResult:
     proposed_supply_out_of_range_steps: int
     agent: object | None = None
     exposure: pd.DataFrame | None = None
+    environment_settings: dict = field(default_factory=dict)
 
 
 def make_split(data: pd.DataFrame, split_name: str) -> tuple[pd.DataFrame, pd.DataFrame, set[str]]:
     """Return training/evaluation data for supported whole-scenario splits."""
+    if split_name in DURATION_FOLDS:
+        return duration_split(data, split_name)
     if split_name in COMBINATIONS:
         return balanced_split(data, split_name)
     if split_name == "All scenarios":
@@ -241,17 +250,19 @@ def run_controller(
         learning_curve = agent.learning_curve
         action_fn = lambda observation: model_action(agent, observation)
     training_seconds = perf_counter() - started
+    evaluation_start = perf_counter()
+    evaluation_env = _environment(
+        context,
+        outlet_limit=outlet_limit,
+        horizon=horizon,
+        training=False,
+        legacy_termination=legacy_termination,
+        termination_excess=termination_excess,
+        termination_penalty_per_step=train_env.termination_penalty_per_step,
+        safe_starts=safe_starts,
+    )
     evaluation = evaluate_policy(
-        _environment(
-            context,
-            outlet_limit=outlet_limit,
-            horizon=horizon,
-            training=False,
-            legacy_termination=legacy_termination,
-            termination_excess=termination_excess,
-            termination_penalty_per_step=train_env.termination_penalty_per_step,
-            safe_starts=safe_starts,
-        ),
+        evaluation_env,
         action_fn,
         episodes_per_scenario=episodes_per_scenario,
         seed=seed,
@@ -260,6 +271,7 @@ def run_controller(
         if controller not in {"DQN", "PPO"}
         else lambda observation: explain_deep(agent, observation),
     )
+    evaluation_seconds = perf_counter() - evaluation_start
     assert isinstance(evaluation, EvaluationResult)
     metrics = evaluation.scenario_metrics.copy()
     metrics["termination_penalty_per_step"] = train_env.termination_penalty_per_step
@@ -285,6 +297,16 @@ def run_controller(
         proposed_supply_out_of_range_steps=clipped_steps,
         agent=agent,
         exposure=pd.DataFrame(train_env.exposure.values()),
+        environment_settings={
+            "evaluation_seconds": evaluation_seconds,
+            "eligible_validation_starts": {
+                s: len(rows) for s, rows in evaluation_env.start_rows.items()
+            },
+            "reward_weights": asdict(train_env.reward_weights),
+            "action_supply_deltas_c": (train_env.action_deltas * train_env.cooling_step).tolist(),
+            "supply_bounds": list(train_env.supply_bounds),
+            "termination_penalty_per_step": float(train_env.termination_penalty_per_step),
+        },
     )
 
 

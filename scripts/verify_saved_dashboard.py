@@ -51,7 +51,7 @@ def server(library):
 
 
 def main():
-    images = store.ROOT / "docs/validation/saved"
+    images = store.ROOT / "artifacts/ui_redesign/20261208/saved"
     images.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as driver:
         library = Path(tmp) / "library"
@@ -60,7 +60,7 @@ def main():
         with server(library) as url:
             page = browser.new_page(viewport={"width": 1600, "height": 1000})
             page.goto(url)
-            page.get_by_role("button", name="Run experiment", exact=True).wait_for(timeout=60000)
+            page.get_by_text("Simulation control room", exact=True).wait_for(timeout=60000)
             page.get_by_text("Saved Experiments", exact=True).first.click()
 
             def select(label, text):
@@ -136,7 +136,7 @@ def main():
         with server(clean) as url:
             page = browser.new_page()
             page.goto(url)
-            page.get_by_role("button", name="Run experiment", exact=True).wait_for(timeout=60000)
+            page.get_by_text("Simulation control room", exact=True).wait_for(timeout=60000)
             page.get_by_text("Saved Experiments", exact=True).first.click()
             page.locator("input[type=file]").set_input_files(package)
             page.get_by_text("Import package", exact=True).click()

@@ -27,6 +27,50 @@ FOUR_FOLDS = tuple(
 )
 
 
+# Drop the 100% member of each existing disjoint four-way rotation.
+FINAL_SCENARIOS = {f"{config}Test_100percent" for config in CONFIGURATIONS}
+DEVELOPMENT_SCENARIOS = SCENARIOS - FINAL_SCENARIOS
+DURATION_FOLDS = {
+    f"Duration-{i}": set(COMBINATIONS[key]) - FINAL_SCENARIOS
+    for i, key in enumerate(FOUR_FOLDS, start=1)
+}
+
+
+GROUPED_FOLDS = {
+    f"Duration-V2-{i}": {
+        f"{config}Test_{load}percent"
+        for config, load in zip(configs, (25, 50, 75), strict=True)
+    }
+    for i, configs in enumerate(
+        [
+            ("Baseline", "Plate", "Plate"),
+            ("PlateWall", "Baseline", "Wall"),
+            ("Wall", "Wall", "PlateWall"),
+            ("Plate", "PlateWall", "Baseline"),
+        ],
+        start=1,
+    )
+}
+DURATION_FOLDS.update(GROUPED_FOLDS)
+
+
+def duration_split(data, identifier):
+    development = data.loc[data.scenario.isin(DEVELOPMENT_SCENARIOS)]
+    if set(development.scenario) != DEVELOPMENT_SCENARIOS:
+        raise ValueError("Duration validation requires all twelve development scenarios")
+    expected = (
+        development.configuration
+        + "Test_"
+        + (development.load_fraction * 100).map("{:g}".format)
+        + "percent"
+    )
+    if not expected.eq(development.scenario).all():
+        raise ValueError("Scenario labels disagree with development load or configuration")
+    validation = DURATION_FOLDS[identifier]
+    mask = development.scenario.isin(validation)
+    return development.loc[~mask].copy(), development.loc[mask].copy(), set(validation)
+
+
 def balanced_split(data, identifier):
     if set(data.scenario.unique()) != SCENARIOS:
         raise ValueError("Mixed Balanced Scenarios requires the complete AAU four-by-four grid.")

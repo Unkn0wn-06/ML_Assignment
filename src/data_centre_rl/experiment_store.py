@@ -199,6 +199,7 @@ def save_controller(folder, run, fold, seed):
         "episodes": run.scenario_metrics,
         "replay": run.trajectories,
         "learning": run.learning_curve,
+        "probe": getattr(getattr(run, "agent", None), "probe_history", None),
         "exposure": run.exposure,
     }.items():
         if frame is not None and not frame.empty:

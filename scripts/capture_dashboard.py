@@ -10,7 +10,7 @@ from urllib.request import urlopen
 from playwright.sync_api import sync_playwright
 
 root = Path(__file__).resolve().parents[1]
-destination = root / "docs/ui"
+destination = root / "artifacts/ui_redesign/20261208"
 destination.mkdir(parents=True, exist_ok=True)
 with socket() as reservation:
     reservation.bind(("127.0.0.1", 0))
@@ -43,16 +43,19 @@ try:
         viewport = {"width": 1600, "height": 900}
         page = browser.new_page(viewport=viewport)
         page.goto(url)
-        page.get_by_role("spinbutton", name="Consecutive training seeds").fill("1")
-        page.get_by_role("spinbutton", name="Consecutive training seeds").press("Enter")
-        page.get_by_role("button", name="Run experiment").click(timeout=60000)
         picker = page.get_by_role("combobox", name="Replay scenario")
-        picker.wait_for(timeout=300000)
-        picker.fill("PlateWallTest_75percent")
-        page.get_by_role("option", name="PlateWallTest_75percent", exact=False).click()
+        picker.wait_for(timeout=60000)
+        picker.click()
+        page.get_by_role("option", name="PlateWallTest_100percent").click()
+        peer = page.get_by_role("combobox", name="Compare with")
+        peer.click()
+        page.get_by_role("option", name="DQN", exact=True).click()
+        page.frame_locator("iframe[srcdoc]").first.locator("#duel").get_by_text(
+            "B · DQN"
+        ).wait_for()
         frame_element = page.locator("iframe[srcdoc]").filter(visible=True).first
         page.wait_for_function(
-            """Array.from(document.querySelectorAll('iframe[srcdoc]')).some(el=>el.srcdoc.includes('PlateWallTest_75percent') && el.contentDocument?.querySelector('#room canvas'))""",
+            """Array.from(document.querySelectorAll('iframe[srcdoc]')).some(el=>el.srcdoc.includes('PlateWallTest_100percent') && el.contentDocument?.querySelector('#room canvas'))""",
             timeout=120000,
         )
         # Capture the very same component document, without cropping it behind Streamlit's toolbar.
@@ -122,7 +125,9 @@ try:
         fallback.set_content(markup)
         assert fallback.locator(".fallback").is_visible()
         for name in ["Compare", "Diagnostics", "Source data"]:
-            page.get_by_role("tab", name=name, exact=True).click()
+            page.get_by_text(
+                {"Viewer": "Home", "Source data": "Dataset & Surrogate"}.get(name, name), exact=True
+            ).first.click()
             page.locator('[data-testid="stMain"]').evaluate("el=>el.scrollTop=0")
             page.wait_for_timeout(800)
             assert not page.locator('[data-testid="stException"]').count()

@@ -24,8 +24,9 @@ from data_centre_rl.experiments import (
     prepare_experiment,
     run_controller,
 )
-from data_centre_rl.scenario_splits import COMBINATIONS, FOUR_FOLDS, SCENARIOS
+from data_centre_rl.scenario_splits import COMBINATIONS, FOUR_FOLDS, GROUPED_FOLDS, SCENARIOS
 from data_centre_rl.transition_model import VARIANTS
+from ui import evidence
 from ui.balanced import allocation_panel
 from ui.charts import (
     action_distribution_chart,
@@ -36,10 +37,10 @@ from ui.charts import (
     scenario_heatmap,
 )
 from ui.experiment_library import library_navigation
-from ui.room3d import render_room
+from ui.room3d import matched_peer, render_room
 from ui.theme import CONTROLLER_COLOURS, TEMPERATURE_RAMP, apply_control_room_theme, card
 
-st.set_page_config(page_title="Cooling RL", page_icon="❄️", layout="wide")
+st.set_page_config(page_title="Data Centre Cooling Control", page_icon="❄️", layout="wide")
 apply_control_room_theme(st)
 
 
@@ -185,17 +186,18 @@ def pue_surface(context: ExperimentContext, configuration: str, outlet: float) -
     return dark_layout(figure, height=460)
 
 
-st.markdown('<div class="control-kicker">AAU · DATA-DRIVEN SIMULATOR</div>', unsafe_allow_html=True)
-st.markdown('<div class="control-title">Cooling RL</div>', unsafe_allow_html=True)
+st.sidebar.markdown("### Data Centre Cooling Control")
+page = st.sidebar.radio("Navigation", evidence.PAGES, key="active_page")
+st.markdown('<div class="control-title">Data Centre Cooling Control</div>', unsafe_allow_html=True)
+st.caption("Reinforcement learning for energy-efficient and thermally constrained cooling")
 st.markdown(
-    '<div class="safety-banner"><strong>Simulation only.</strong> AAU files contain no logged control actions; cooling supply temperature is a proxy. Never use this dashboard to control live cooling equipment.</div>',
+    '<div class="safety-banner"><strong>Simulation only</strong> · AAU supply temperature is a control proxy. No connection to cooling hardware.</div>',
     unsafe_allow_html=True,
 )
-
 library_navigation()
+st.header({"Home": "Simulation control room", "Compare": "Controller comparison"}.get(page, page))
 available, disabled = enabled_controllers()
-with st.sidebar:
-    st.header("Experiment")
+with st.sidebar.expander("Research experiment settings", expanded=page == "Training"):
     data_directory = st.text_input("AAU data folder", "data/raw/AAU")
     st.caption("CONTROLLERS")
     controllers = st.multiselect(
@@ -267,7 +269,13 @@ with st.sidebar:
     trees = st.slider("Transition-model trees", 20, 200, 50, 10)
     seed = st.number_input("Random seed", min_value=0, value=42, step=1)
     seed_count = st.number_input("Consecutive training seeds", 1, 10, 3)
-    run = st.button("Run experiment", type="primary", width="stretch", disabled=not controllers)
+    confirmed = st.checkbox(
+        "Confirm research execution",
+        help="Running starts the selected controllers with these settings.",
+    )
+    run = st.button(
+        "Run experiment", type="primary", width="stretch", disabled=not controllers or not confirmed
+    )
 
     autosave = st.checkbox("Automatically save experiment results", True)
     experiment_name = st.text_input("Experiment name", "Cooling controller evaluation")
@@ -289,6 +297,30 @@ try:
 except (FileNotFoundError, ValueError) as error:
     data_error = str(error)
 
+draft = (
+    data_directory,
+    tuple(controllers),
+    split_name,
+    variant,
+    safe,
+    outlet_limit,
+    horizon,
+    repetitions,
+    release_band,
+    min_hold_steps,
+    legacy_state,
+    tuple(training_options.items()),
+    legacy_termination,
+    tie_margin,
+    zero_initialisation,
+    tabular_episodes,
+    deep_timesteps,
+    trees,
+    seed,
+    seed_count,
+)
+if st.session_state.get("controller_results") and st.session_state.get("applied_draft") != draft:
+    st.sidebar.caption("Unapplied edits · existing results retain their recorded settings.")
 if run and data is not None:
     progress = st.sidebar.progress(0, text="Preparing split and transition model...")
     live = st.sidebar.empty()
@@ -461,6 +493,7 @@ if run and data is not None:
             st.session_state.update(
                 context=context,
                 controller_results=results,
+                applied_draft=draft,
                 outlet_limit=outlet_limit,
                 run_folder=data_directory,
                 infeasible=sorted(
@@ -478,13 +511,9 @@ if run and data is not None:
 elif run:
     st.error(data_error or "Choose a valid AAU data folder.")
 
-overview_tab, compare_tab, diagnostics_tab, source_tab = st.tabs(
-    ["Viewer", "Compare", "Diagnostics", "Source data"]
-)
 context: ExperimentContext | None = st.session_state.get("context")
 results: dict[str, ControllerResult] = st.session_state.get("controller_results", {})
-if data_directory != st.session_state.get("run_folder") or data is None:
-    context, results = None, {}
+
 summary = (
     summarise(results, context.evaluation_data)
     if results and any(not result.scenario_metrics.empty for result in results.values())
@@ -497,7 +526,29 @@ if context:
         + (" · " + ", ".join(missing) if missing else "")
     )
 
-with overview_tab:
+if page == "Home":
+    with st.sidebar.expander("Home replay source"):
+        source = evidence.choose(
+            "Replay source",
+            ["Verified deadline evaluation", "Research session", "Saved experiment library"],
+            "home_source",
+        )
+    if source == "Verified deadline evaluation":
+        evidence.verified_home()
+        st.stop()
+    if source == "Saved experiment library":
+        from ui.experiment_library import show_experiment
+
+        saved_id = st.session_state.get("saved_id")
+        if saved_id:
+            show_experiment(store.record(saved_id))
+        else:
+            st.info("Load a saved experiment to view its recorded settings and trajectories.")
+        st.button(
+            "Open Saved Experiments",
+            on_click=lambda: st.session_state.update(library_workspace="Saved Experiments"),
+        )
+        st.stop()
     if summary.empty:
         st.info(
             "Run one or more controllers from the Experiment panel to populate this control-room overview."
@@ -550,17 +601,25 @@ with overview_tab:
             & (selected.seed == replay_seed)
         ].iloc[0]
         other = selectors[4].selectbox(
-            "Compare with", [name for name in results if name != controller] or ["None"]
+            "Compare with", ["None", *[name for name in results if name != controller]]
         )
         comparison = None
         if other != "None":
             traces = results[other].trajectories
-            comparison = traces.loc[
-                (traces.scenario == scenario)
-                & (traces.episode == episode)
-                & (traces.seed == replay_seed)
-                & (traces.start_row == outcome.start_row)
+            comparison = matched_peer(replay, traces)
+            if comparison is None:
+                st.info("Comparison unavailable for this episode and start row.")
+        st.caption(
+            f"Research replay · start {outcome.start_row} · {outcome.steps_survived}/{outcome.horizon} steps"
+        )
+        evidence.kpis(
+            [
+                ("Episode power", f"{outcome.mean_p_dc:.3f} kW"),
+                ("Mean PUE", f"{outcome.mean_pue:.2f}"),
+                ("Mean outlet", f"{outcome.mean_outlet_temperature:.2f} °C"),
+                ("Mean supply", f"{replay.proposed_supply.mean():.2f} °C"),
             ]
+        )
         render_room(
             replay,
             comparison,
@@ -689,11 +748,30 @@ with overview_tab:
                 )
                 st.plotly_chart(replay_chart(replay, st.session_state["outlet_limit"], comparison))
 
-with compare_tab:
+if page == "Controllers":
+    evidence.controllers(available)
+if page == "About":
+    evidence.about()
+if page == "Training":
+    evidence.training()
     if balanced and data is not None:
         allocation_panel(
             data, split_name, scope, variant, data_directory, autosave, experiment_name
         )
+if page == "Compare":
+    view = st.radio(
+        "Comparison source",
+        ["Verified deadline evaluation", "Research session", "Saved comparisons"],
+        horizontal=True,
+    )
+    if view == "Verified deadline evaluation":
+        evidence.compare()
+        st.stop()
+    if view == "Saved comparisons":
+        from ui.experiment_library import compare, entries
+
+        compare(entries())
+        st.stop()
     if context and context.split_name in COMBINATIONS and results:
         with st.expander("Training exposure by scenario"):
             exposure = pd.concat(
@@ -820,7 +898,8 @@ with compare_tab:
             "text/csv",
         )
 
-with diagnostics_tab:
+if page == "Diagnostics":
+    evidence.diagnostics()
     if context is None:
         st.info("Run an experiment to inspect the transition model.")
     else:
@@ -859,12 +938,14 @@ with diagnostics_tab:
             )
             diagnostics = []
             responses = []
-            for choice in VARIANTS:
+            for choice in VARIANTS if st.button("Fit research comparison models") else []:
                 if split.startswith("Load") and data.load_fraction.nunique() < 2:
                     st.info("Load comparison requires training and held-out loads.")
                     break
                 candidate = cached_context(
-                    data,
+                    pd.concat([context.training_data, context.evaluation_data])
+                    if context.held_out_scenarios
+                    else context.training_data,
                     split_name=split,
                     variant=choice,
                     trees=context.tree_budget,
@@ -1020,7 +1101,39 @@ with diagnostics_tab:
         clipped = sum(result.proposed_supply_out_of_range_steps for result in results.values())
         st.metric("Proposed supply settings clipped to training range", clipped)
 
-with source_tab:
+if page == "Dataset & Surrogate":
+    section = st.radio(
+        "Dataset view", ["Measurements", "Grouped validation", "Surrogate errors"], horizontal=True
+    )
+    if section == "Grouped validation":
+        st.caption(
+            "V2 development · nine training and three validation scenarios per fold. Related Plate 50/75 thermal traces stay together."
+        )
+        st.dataframe(
+            [
+                {"Fold": k, "Validation scenarios": ", ".join(sorted(v))}
+                for k, v in GROUPED_FOLDS.items()
+            ],
+            hide_index=True,
+        )
+        st.stop()
+    if section == "Surrogate errors":
+        evidence.evidence_picker(
+            "Error table",
+            {
+                "Held-out one-step": evidence.DIAG / "one_step.csv",
+                "Recursive": evidence.DIAG / "recursive_errors.csv",
+            },
+        )
+        st.caption(
+            "RF levels predicts absolute outcomes; RF deltas models thermal increments; boosting assumes monotone thermal response. Prediction arrays and feature importance are available for fitted research sessions in Diagnostics."
+        )
+        st.stop()
+    if data is not None:
+        st.caption(
+            f"{data.scenario.nunique()} scenarios · {len(data[data.load_fraction < 1]):,} development measurements · {len(data[data.load_fraction == 1]):,} full-load measurements"
+        )
+
     if data is None:
         st.info(data_error or "Provide a valid AAU data folder to inspect source data.")
     else:
@@ -1030,6 +1143,23 @@ with source_tab:
         columns[1].metric("Missing values", int(data.isna().sum().sum()))
         columns[2].metric("Duplicate rows", int(data.duplicated().sum()))
         columns[3].metric("Median interval", f"{interval:g} min" if pd.notna(interval) else "N/A")
+        distribution = data.groupby(["configuration", "load_fraction"], as_index=False).agg(
+            observations=("time", "size"), scenarios=("scenario", "nunique")
+        )
+        distribution["Load"] = distribution.load_fraction.map(lambda value: f"{value:.0%}")
+        st.plotly_chart(
+            dark_layout(
+                px.bar(
+                    distribution,
+                    x="configuration",
+                    y="observations",
+                    color="Load",
+                    barmode="group",
+                    title="Measurements by containment and IT load",
+                )
+            ),
+            width="stretch",
+        )
         st.caption("Supply temperature is an observed proxy for the cooling action.")
         configurations = st.multiselect(
             "Configurations",

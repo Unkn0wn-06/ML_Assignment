@@ -2,7 +2,7 @@ function buildRoom(root, payload, selectZone) {
   const T=THREE, scene=new T.Scene(), renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:"high-performance"});
   const nativeRatio=Math.min(devicePixelRatio,1.5);
   renderer.setPixelRatio(nativeRatio); root.append(renderer.domElement);
-  scene.background=new T.Color('#dfe4ea');
+  scene.background=new T.Color('#111e34');
   const camera=new T.OrthographicCamera(-10,10,8,-8,.1,150);
   let yaw=.75, pitch=.52, zoom=1, plan=false, active=true;
   const cube=new T.BoxGeometry(), transform=new T.Object3D(), color=new T.Color();
@@ -12,7 +12,7 @@ function buildRoom(root, payload, selectZone) {
   }
   scene.add(new T.HemisphereLight(0xffffff,0xb7bdca,1.65));
   const sun=new T.DirectionalLight(0xffffff,1.6);sun.position.set(-4,10,6);scene.add(sun);
-  box(49,.08,49,0,-.06,0,'#e8ebef');scene.add(new T.GridHelper(48,48,0xbcc4cf,0xbcc4cf));
+  box(49,.08,49,0,-.06,0,'#22344e');scene.add(new T.GridHelper(48,48,0x354a65,0x354a65));
   const count=40, racks=new T.InstancedMesh(cube,new T.ShaderMaterial({
     vertexShader:`varying vec3 tint;varying vec3 pos;varying vec3 norm;
     void main(){pos=position;norm=normal;tint=instanceColor;gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);}`,

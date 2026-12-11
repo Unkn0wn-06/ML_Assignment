@@ -30,10 +30,32 @@ function setLegend(){
     band('Outlet temp (°C)',['&lt; '+(limit-5),...Array.from({length:5},(_,i)=>(limit-5+i)+'–'+(limit-4+i)),'&gt; '+limit],palette)+
     band('Margin (°C)',['&gt; 4','2–4','1–2','0.5–1','0–0.5','&lt; 0'],['#2f6fe4','#4ade80','#a3e635','#facc15','#fb923c','#ef4444']);
 }
+function endLabel(series){
+ const last=series.at(-1);return last.terminated?'Thermal termination':last.step>=data.horizon?'Horizon complete':'End of source data';
+}
+function duel(primary,peer,step){
+ const pane=$('duel');pane.hidden=!$('compare').checked;if(pane.hidden)return;
+ const names=[data.controller,data.other],series=[frames,data.comparison];
+ const colour=i=>data.colours[names[i]];
+ const cells=[['Facility (kW)','P_DC'],['Outlet (°C)','outlet_temperature'],['Supply (°C)','proposed_supply'],['PUE','PUE']].map(([label,k])=>{
+   const diff=primary&&peer?primary[k]-peer[k]:null;
+   return '<tr><th>'+label+'</th><td>'+format(primary?.[k])+'</td><td>'+format(peer?.[k])+'</td><td>'+(diff>0?'+':'')+format(diff)+'</td></tr>';
+ }).join('');
+ const temps=series.flatMap(rows=>rows.map(r=>r.outlet_temperature)),lo=Math.min(limit,...temps)-.1,hi=Math.max(limit,...temps)+.1;
+ const x=t=>4+290*t/data.horizon,y=t=>50-45*(t-lo)/(hi-lo);
+ const plot=series.map((rows,i)=>'<polyline fill="none" stroke="'+colour(i)+'" stroke-width="2" '+(i?'stroke-dasharray="4 2"':'')+' points="'+rows.map(r=>x(r.step)+','+y(r.outlet_temperature)).join(' ')+'"/>').join('');
+ const status=[primary,peer].map((r,i)=>'<td>'+(r?safetyReading(r.outlet_temperature).label:endLabel(series[i]))+'</td>').join('');
+ const actions=[primary,peer].map(r=>'<td>'+(['Warmer','Hold','Colder'][r?.action]||'—')+'</td>').join('');
+ pane.innerHTML='<table><tr><th>Step '+step+'</th>'+names.map((n,i)=>'<th style="color:'+colour(i)+'">'+(i?'B · ':'A · ')+escapeHtml(n)+'</th>').join('')+'<th>A − B</th></tr>'+cells+'<tr><th>Action</th>'+actions+'</tr><tr><th>Status</th>'+status+'</tr></table><small>Outlet °C · threshold '+limit+' °C</small><svg viewBox="0 0 300 55" aria-label="Matched temperature trajectories"><path d="M4 '+y(limit)+' H294" stroke="#ef4444" stroke-dasharray="2 3"/>'+plot+'<path d="M'+x(step)+' 2 V53" stroke="white"/></svg>';
+}
 function update(){
- const r=row(), s=safetyReading(r.outlet_temperature),margin=limit-r.outlet_temperature;
+ const step=+$('step').value,r=row();duel(r,data.comparison.find(o=>o.step===step),step);
+ $('ended').hidden=!!r;
+ if(!r){$('room').hidden=$('markers').hidden=$('loop').hidden=$('zone').hidden=true;$('info').textContent=endLabel(frames);$('meta').textContent='Step '+step;return;}
+ $('room').hidden=$('markers').hidden=mode==='LOOP';$('loop').hidden=mode!=='LOOP';
+ const s=safetyReading(r.outlet_temperature),margin=limit-r.outlet_temperature;
  const compare=$('compare').checked,peer=compare?data.comparison.find(o=>o.step===r.step):null;
- const decision=escapeHtml(r.decision_reason),cfg=escapeHtml(data.config),name=escapeHtml(data.controller);
+ const decision=escapeHtml(r.decision_reason||'Reason unavailable'),cfg=escapeHtml(data.config),name=escapeHtml(data.controller);
  $('meta').innerHTML='<b>AAU · '+cfg+' · '+format(data.load,0)+'% load</b><small>'+name+' · seed '+data.seed+' · step '+r.step+'</small>';
  const oldOpen=new Set([...$('info').querySelectorAll('details[open] summary')].map(e=>e.textContent));
  let content='';
@@ -56,7 +78,7 @@ function update(){
    $('zone').hidden=zone===null;
    if(zone!==null)$('zone').innerHTML='<b>'+rackName(zone)+' · schematic average</b><br>Outlet '+format(r.outlet_temperature)+' °C · supply '+format(r.proposed_supply)+' °C<br>IT '+format(r.P_IT)+' kW · facility '+format(r.P_DC)+' kW<br>Cooling-only power unmetered';
  }
- if(compare)content='<div class="group" id="peer"><h4>'+escapeHtml(data.other)+' · matched step</h4>'+(peer?'Outlet '+format(peer.outlet_temperature)+' °C · supply '+format(peer.proposed_supply)+' °C · '+format(peer.P_DC)+' kW<br>'+escapeHtml(peer.decision_reason):'Comparison episode ended')+'</div>'+content;
+ if(compare&&peer)content='<div class="group" id="peer"><h4>'+escapeHtml(data.other)+' · matched step</h4>'+(peer?'Outlet '+format(peer.outlet_temperature)+' °C · supply '+format(peer.proposed_supply)+' °C · '+format(peer.P_DC)+' kW<br>'+escapeHtml(peer.decision_reason||'Reason unavailable'):'Comparison episode ended')+'</div>'+content;
  $('info').innerHTML=content;
  $('info').querySelectorAll('details').forEach(el=>el.open=oldOpen.has(el.querySelector('summary').textContent));
  if($('toLoop'))$('toLoop').onclick=()=>setMode('LOOP');
@@ -70,15 +92,17 @@ function setMode(value){
 }
 function pause(){clearInterval(timer);timer=null;$('play').textContent='▶';$('play').setAttribute('aria-label','Play replay');}
 function play(){pause();$('play').textContent='Ⅱ';$('play').setAttribute('aria-label','Pause replay');timer=setInterval(()=>{
- $('step').value=(+$('step').value+1)%frames.length;update();},600/parseFloat($('speed').value));}
+ if(+$('step').value>=+$('step').max){pause();return;} $('step').value=+$('step').value+1;update();},600/parseFloat($('speed').value));}
 $('step').max=frames.length-1;$('end').textContent='Step '+data.horizon;$('step').oninput=update;
-$('compare').disabled=!data.comparison.length;$('compare').onchange=update;
+$('compare').disabled=!data.comparison.length;$('compare').checked=!!data.comparison.length;
+function syncCompare(){pause();$('step').max=Math.max(frames.length,$('compare').checked?data.comparison.length:0)-1;update();}
+$('compare').onchange=syncCompare;$('reset').onclick=()=>{pause();$('step').value=0;update();};syncCompare();
 $('play').onclick=()=>timer?pause():play();$('speed').onchange=()=>{if(timer)play();};
 $('replay').onchange=()=>{pause();$('play').disabled=$('step').disabled=!$('replay').checked;};
 $('home').onclick=()=>room?.home();$('legendToggle').onclick=()=>$('keys').hidden=!$('keys').hidden;
 const main=document.querySelector('main');
 function togglePanel(){main.classList.toggle(document.body.classList.contains('narrow')?'open':'closed');}
 $('inspect').onclick=$('close').onclick=togglePanel;
-new ResizeObserver(()=>document.body.classList.toggle('narrow',innerWidth<1100)).observe(document.body);
+new ResizeObserver(()=>document.body.classList.toggle('narrow',innerWidth<850)).observe(document.body);
 document.querySelectorAll('.mode button').forEach(btn=>btn.onclick=()=>setMode(btn.textContent));
 setMode('3D');

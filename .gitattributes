@@ -1,0 +1,8 @@
+# Frozen provenance uses raw file bytes. Reproduce the original training checkout.
+src/data_centre_rl/*.py text eol=crlf
+src/data_centre_rl/duration_integrity.py text eol=lf
+src/data_centre_rl/duration_results.py text eol=lf
+src/data_centre_rl/duration_study.py text eol=lf
+src/data_centre_rl/experiment_store.py text eol=lf
+src/data_centre_rl/training_history.py text eol=lf
+scripts/run_training_duration.py text eol=lf

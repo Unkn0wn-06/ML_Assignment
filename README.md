@@ -1,12 +1,62 @@
-# Data Centre Cooling RL
+# Data Centre Cooling Control
 
-This project evaluates safe, energy-aware cooling policies in a data-driven simulator built from the AAU data-centre datasets. It is an academic simulation project: it must not be connected to a live cooling system.
+A Streamlit dashboard for reinforcement learning in a data-driven cooling simulator. The reference evaluation compares seven controllers using matched starts, a 50-step horizon and a 29 °C outlet limit. The development results cover four grouped V2 folds (84 matched run records). The final evaluation uses the four 100% load scenarios (21 records). All final episodes completed. Zero final runs met the combined 1% savings and thermal-safety benchmark. [Results and limitations](DEADLINE_COMPLETION_RESULTS.md) · [Project guidance](PROJECT_GUIDANCE.md)
 
-The design decisions, assumptions, limitations, experiment matrix, and report checklist are in [PROJECT_GUIDANCE.md](PROJECT_GUIDANCE.md).
+## Install and launch on Windows
 
-## Primary experiment: Mixed Balanced Scenarios
+From the repository root, use Python 3.10 or newer. The reference run used Python 3.14. Create a virtual environment and install the UI. The same interpreter must launch Streamlit.
 
-The primary evaluation predicts how a controller behaves on unseen **configuration and load combinations**. Each combination holds out one complete file in every configuration and every load. Train on 12 scenarios and test on four. The high-load-only and configuration-only splits remain supplementary stress tests. [Allocations, pilot results and checklist](docs/validation/BALANCED_SCENARIO_REPORT.md) · [Cooling action validation](docs/validation/COOLING_ACTION_REPORT.md).
+```powershell
+python -m venv .venv
+$python = ".\.venv\Scripts\python.exe"
+& $python -m pip install -e ".[ui,dev]"
+$env:PYTHONPATH = (Resolve-Path .\src).Path
+```
+
+Install the companion archive below before opening the dashboard. Then run:
+
+```powershell
+& $python -m streamlit run app.py
+```
+
+The dashboard opens a recorded episode. Choose a comparison controller on Home to synchronise playback. To enable user-initiated DQN/PPO research runs, install `.[ui,dev,deep-rl]` in the same environment. The neural trainers use Stable-Baselines3 and PyTorch. Recorded results and replay use data tables. Scientific figure scripts also use Matplotlib. The browser capture scripts use Playwright and a local Microsoft Edge installation.
+
+## Install recorded results without training
+
+Distribute **ML_Assignment-artifacts.zip** alongside this source revision. From a fresh checkout, extract it directly into the repository root. Substitute the actual archive location.
+
+```powershell
+$bundle = Join-Path $env:USERPROFILE 'Downloads\ML_Assignment-artifacts.zip'
+Expand-Archive -LiteralPath $bundle -DestinationPath .
+& $python -c "import hashlib,json,pathlib; p=pathlib.Path; manifest=json.loads(p('artifacts/submission_sha256.json').read_bytes()); bad=[k for k,v in manifest.items() if not p(k).is_file() or hashlib.sha256(p(k).read_bytes()).hexdigest()!=v]; print(len(manifest),'files checked, mismatches:',bad); raise SystemExit(bool(bad))"
+```
+
+| Local inputs omitted by Git | What the companion archive provides |
+|---|---|
+| `data/raw/AAU/` | 16 original scenario CSVs, needed for the initial replay state and Dataset page |
+| `artifacts/deadline/` | Frozen settings, integrity records, replay trajectories, verified summaries, timings and final/development checkpoints |
+| `artifacts/saved_experiments/` | The 48 verified historical control records and their recorded checkpoints where applicable, demonstration records and the presentation preference |
+| Other `artifacts/` subdirectories | Diagnostic evidence and helper scripts, study summaries, reference control manifest, balanced results, presentation packages and UI evidence |
+
+Git also ignores `data/processed/`, `results/`, and `*.joblib`. Neural ZIP checkpoints are excluded through their enclosing `artifacts/` directory. The dashboard can display saved outcomes without loading a checkpoint. The bundle contains selected study records; the full historical experiment library remains on the reference machine. On that machine, recreate the bundle with `python scripts/package_submission.py <new-zip-path>`. The original AAU archive alone restores measurements, while recorded results require the companion files.
+
+## Dashboard pages
+
+| Page | Use |
+|---|---|
+| Home | Inspect a recorded episode in 3D, plan or loop view. Scrub the shared A/B clock and compare power, supply, outlet, PUE and action. |
+| Dataset & Surrogate | Inspect AAU measurements, grouped validation folds and saved prediction errors. |
+| Controllers | Inspect policy definitions, dependency availability, action mapping and checkpoint coverage. |
+| Training | View recorded histories, coverage, training budgets, timings and historical balanced allocations. Research execution uses the settings and confirmation in the sidebar. |
+| Compare | Filter verified development or final runs by controller, fold and seed. Inspect qualification counts, metrics and exports. |
+| Diagnostics | Inspect thermal events, surrogate errors, support, command response and state aggregation. |
+| About | Review the measurement-to-evaluation workflow, limitations and reproduction instructions. |
+
+The seven controllers are fixed setpoint (20 °C), rule-based with hysteresis, rule-based without hysteresis, Q-Learning, SARSA, DQN and PPO. **Saved Experiments** and **Presentation Mode** are available in the sidebar. [UI report and screenshots](UI_REDESIGN_RESULTS.md)
+
+## Historical mixed-balanced protocol
+
+The earlier mixed-balanced evaluation measures how a controller behaves on unseen **configuration and load combinations**. Each combination holds out one complete file in every configuration and every load. Train on 12 scenarios and test on four. The high-load-only and configuration-only splits remain supplementary stress tests. [Allocations, pilot results and checklist](docs/validation/BALANCED_SCENARIO_REPORT.md) · [Cooling action validation](docs/validation/COOLING_ACTION_REPORT.md).
 
 From this worktree in PowerShell, after installing the dependencies below and preparing the AAU files:
 
@@ -21,61 +71,7 @@ python scripts/run_balanced_experiments.py --mode four --budget pilot --seeds 42
 
 The runner prints the output directory under `artifacts/balanced_experiments`. Pass that directory to `python scripts/report_balanced_results.py <run-directory>` to reproduce the pilot report. Each completed controller/split/seed is an atomic checkpoint. Repeating the same command reuses completed runs and regenerates the CSV summaries. An interrupted individual training run restarts from its seed. Separate run IDs isolate different data, source code and settings. Per-episode energy uses the verified two-minute interval. The grouped files contain mean, standard deviation, median, minimum and maximum. The numerically desirable extreme depends on the metric.
 
-In the dashboard select **Mixed Balanced Scenarios**, then open **Compare → Balanced allocation and validation results**. The allocation selector previews the chosen combination and controls the interactive viewer. Four-fold mode also provides a separate pilot launch button. Comprehensive mode previews the plan and saved results. A full job requires approval and a separate command. Once approved, the reference-model command is `python scripts/run_balanced_experiments.py --mode all --budget full --variant levels --launch-comprehensive`. Its default seeds are 42–46. Use `--variant deltas` or `--variant monotone` for independently approved additional simulators.
-
-## Quick start
-
-Create an environment and install the project with its development tools:
-
-```powershell
-python -m pip install -e ".[dev]"
-```
-
-For DQN and PPO, install the optional deep-RL stack as well:
-
-```powershell
-python -m pip install -e ".[deep-rl]"
-```
-
-Prepare a local copy of the supplied AAU archive (the raw data stays out of Git):
-
-```powershell
-python scripts/prepare_data.py --archive "..\sources\AAU.tar.xz"
-```
-
-Train the transition model and a rule-based baseline:
-
-```powershell
-python scripts/train.py --algorithm baseline --data-dir data/raw/AAU
-```
-
-Train a tabular agent after checking the environment and transition-model diagnostics:
-
-```powershell
-python scripts/train.py --algorithm q_learning --data-dir data/raw/AAU --episodes 250
-```
-
-`dqn` and `ppo` use Stable-Baselines3 and are available through the same script after dependencies are installed. All outputs are written under the ignored `artifacts/` directory.
-
-Use `--evaluation-episodes 5` (or more) for report results; the default of one episode per scenario is intended only as a quick smoke test. `--episode-horizon` can shorten an integration check, but retain the configured full horizon for final experiments.
-
-## Dashboard
-
-Launch the interactive control-room dashboard with:
-
-```powershell
-python -m pip install -e ".[ui]"
-python -m streamlit run app.py
-```
-
-In the sidebar, select one or more controllers, a scenario split, outlet limit, episode settings, and a seed, then select **Run experiment**. Results stay in the current dashboard session, so changing a chart filter does not retrain controllers.
-
-- **Viewer:** select the controller, seed, scenario, episode and comparison partner above the room. Expand **Run metrics and analysis charts** for the KPIs, scenario heatmap, three-row replay, controller trade-offs and PUE surface.
-- **Compare controllers:** physical metrics alongside reward, action distributions, learning curves, paired savings against the rule-based baseline, and CSV downloads.
-- **Model diagnostics:** predicted-versus-actual plots, in-sample/evaluation MAE, scenario error heatmap, feature importances, and proposed-supply clipping count.
-- **Source data:** dataset-quality KPIs, filtered AAU data export, supply-versus-load inspection, and time-series preview.
-
-The **Load generalisation: hold out 100%** split fits the transition model and tabular discretiser only on the 25%, 50%, and 75% scenarios, then evaluates on all 100% scenarios. This dashboard runs only the learned simulator; AAU files have no logged control actions and it must not be used to operate physical cooling equipment.
+In the dashboard select **Mixed Balanced Scenarios**, then open **Training → Balanced allocation and validation results**. The allocation selector previews the chosen combination and controls the interactive viewer. Four-fold mode also provides a separate pilot launch button. Comprehensive mode previews the plan and saved results. A full job requires approval and a separate command. Once approved, the reference-model command is `python scripts/run_balanced_experiments.py --mode all --budget full --variant levels --launch-comprehensive`. Its default seeds are 42–46. Use `--variant deltas` or `--variant monotone` for independently approved additional simulators.
 
 ### Reading a run
 
@@ -92,10 +88,6 @@ Choose **3D** to orbit the room by dragging and zoom with the wheel. **Plan** lo
 Scrub from step zero (the recorded initial state) to the last executed step. The end chip gives the requested horizon. Play animates the readings at the selected speed. Switch on **Compare** to inspect the other controller at the same scenario, initial row, seed and step. The inspector marks where a shorter comparison episode ends.
 
 Rack placement, gradients and zone markers are schematic. Every zone displays the same underlying readings. AAU provides IT and total facility power; it does not separately meter cooling power.
-
-**1600 × 900 views** · [3D viewer](docs/ui/viewer-3d.png) · [Plan](docs/ui/viewer-plan.png) · [Cooling loop](docs/ui/viewer-loop.png) · [Compare](docs/ui/compare-900.png) · [Diagnostics](docs/ui/diagnostics-900.png) · [Source data](docs/ui/source-data-900.png). To repeat the captures on Windows with Edge and Playwright installed, run `python scripts/capture_dashboard.py`. The three viewer captures show the component at full viewport width. The other captures include the Streamlit experiment controls.
-
-The design uses the same light room and dark loop as the previews. Plan shares the room geometry and camera controls. The inspector uses real scenario-wide readings, and the configuration list counts evaluated episodes. Streamlit keeps its navigation above the component so Compare, Diagnostics and Source data retain their filters and downloads. The six captures use seed 42.
 
 ### Episode and simulator comparison
 

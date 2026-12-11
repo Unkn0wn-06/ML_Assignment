@@ -26,6 +26,7 @@ where = ["src"]
 testpaths = ["tests"]
 
 [tool.ruff]
+extend-exclude = ["artifacts"]
 line-length = 100
 target-version = "py310"
 

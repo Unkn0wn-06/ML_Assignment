@@ -19,7 +19,7 @@ from ui.charts import (
     replay_chart,
     scenario_heatmap,
 )
-from ui.room3d import render_room
+from ui.room3d import matched_peer, render_room
 
 
 def entries():
@@ -111,8 +111,8 @@ def replay_view(folder, eps, limit):
     )
 
     with st.expander("Episode time series"):
-        peer = matches[matches.controller == other].sort_values("step")
-        st.plotly_chart(replay_chart(replay, limit, None if peer.empty else peer))
+        peer = matched_peer(replay, matches[matches.controller == other])
+        st.plotly_chart(replay_chart(replay, limit, peer))
 
 
 def show_experiment(folder):
@@ -461,7 +461,9 @@ def library_navigation():
         store.write_json(prefs, config)
         st.session_state.saved_view = mode
     page = st.sidebar.radio(
-        "Workspace", ["Saved Experiments"] if mode else ["Research", "Saved Experiments"]
+        "Workspace",
+        ["Saved Experiments"] if mode else ["Research", "Saved Experiments"],
+        key="library_workspace",
     )
     if page == "Research" and not mode:
         return
